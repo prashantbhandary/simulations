@@ -9,9 +9,9 @@ __pycache__/
 venv/
 env/
 
-# --- Training artefacts ---
-results/
-*.pt
+# --- Training artefacts (kept in repo for reference) ---
+# results/   # tracked
+# *.pt       # tracked
 *.pth
 *.ckpt
 
