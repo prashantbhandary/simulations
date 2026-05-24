@@ -233,5 +233,16 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--outdir", type=str, default="results")
     parser.add_argument("--cpu", action="store_true", help="Force CPU even if CUDA available")
+    parser.add_argument("--goal", type=float, nargs=2, metavar=("X", "Y"),
+                        default=None, help="Goal position e.g. --goal 25 25")
+    parser.add_argument("--agents", type=int, default=None,
+                        help="Number of robots e.g. --agents 5")
     args = parser.parse_args()
+
+    if args.goal is not None:
+        from config import WorldConfig
+        WorldConfig.goal_position = tuple(args.goal)          # patched before Config built
+    if args.agents is not None:
+        from config import WorldConfig
+        WorldConfig.n_agents = args.agents
     main(args)
