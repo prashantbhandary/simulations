@@ -3,37 +3,40 @@ esp32_deploy.py
 ---------------
 Laptop-side DRL inference loop for the ESP32 wireless testbed.
 
-What this does:
-  1. Connects to the ESP32 over USB serial
-  2. Reads RSSI every 500 ms (as you physically walk the ESP32 away)
-  3. Builds an observation vector compatible with the trained actor
-  4. Runs the trained MADDPG actor (agent 0) to pick TX power
-  5. Sends the power command back to the ESP32
-  6. Logs everything and plots live RSSI vs commanded TX power
+Talks to the ESP32 over WiFi HTTP — no USB cable needed between the two laptops.
+Both devices must be on the same WiFi network.
+
+What this does every 500 ms:
+  1. HTTP GET  http://<esp32-ip>/         → reads real RSSI from ESP32
+  2. Builds a 19-dim observation vector
+  3. Runs the trained MADDPG actor        → outputs TX power command
+  4. HTTP GET  http://<esp32-ip>/power?p=XX → sends power command to ESP32
+  5. Logs RSSI / power / distance to esp32_log.csv
+  6. Live matplotlib plot updates in real time
 
 Usage:
-  pip install pyserial matplotlib
-  python esp32_deploy.py                        # auto-detect serial port
-  python esp32_deploy.py --port /dev/tty.usbserial-XXXX
-  python esp32_deploy.py --port /dev/tty.usbserial-XXXX --model results/maddpg.pt
+  python esp32_deploy.py --ip 192.168.x.x           # ← ESP32 IP from its Serial Monitor
+  python esp32_deploy.py --ip 192.168.x.x --model results/maddpg.pt
 
-Finding your port (run BEFORE plugging in ESP32, then after — new port is your ESP32):
-  ls /dev/tty.usb*     (Mac)
-  ls /dev/ttyUSB*      (Linux)
+How to find the ESP32 IP:
+  Open Serial Monitor on the laptop with USB at 115200 baud.
+  On boot it prints:  [wifi] connected!  IP: 192.168.x.x
+  Use that IP here.
+  OR open your router's device list / use the test URL below.
 """
 
 import argparse
 import json
 import time
-import glob
-import sys
 import os
 
 import numpy as np
 import torch
-import serial
+import urllib.request
+import urllib.error
+import matplotlib
+matplotlib.use("MacOSX")          # live window on Mac; change to "TkAgg" on Linux
 import matplotlib.pyplot as plt
-import matplotlib.animation as animation
 
 from maddpg import Actor
 from config  import default_config
@@ -90,24 +93,22 @@ def build_obs(rssi_dbm: float, prev_tx_norm: float, cfg) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# Auto-detect ESP32 serial port (Mac/Linux)
+# WiFi HTTP helpers
 # ---------------------------------------------------------------------------
-def find_esp32_port() -> str:
-    candidates = (
-        glob.glob("/dev/tty.usbserial-*") +
-        glob.glob("/dev/ttyUSB*") +
-        glob.glob("/dev/tty.SLAB_USBtoUART*") +
-        glob.glob("/dev/tty.wchusbserial*")
-    )
-    if candidates:
-        print(f"[serial] auto-detected port: {candidates[0]}")
-        return candidates[0]
-    raise RuntimeError(
-        "No ESP32 port found. Plug in USB and run:\n"
-        "  ls /dev/tty.usb*    (Mac)\n"
-        "  ls /dev/ttyUSB*     (Linux)\n"
-        "Then pass --port /dev/tty.XXXX"
-    )
+def http_get(url: str, timeout: float = 2.0) -> dict:
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return json.loads(r.read().decode())
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def esp32_read(base_url: str) -> dict:
+    return http_get(f"{base_url}/")
+
+
+def esp32_set_power(base_url: str, tx_dbm: float) -> None:
+    http_get(f"{base_url}/power?p={tx_dbm:.1f}")
 
 
 # ---------------------------------------------------------------------------
@@ -195,12 +196,17 @@ def main(args):
     actor.eval()
     print(f"[model] actor loaded  (obs_dim={obs_dim_real})")
 
-    # Serial port
-    port = args.port if args.port else find_esp32_port()
-    print(f"[serial] opening {port} @ 115200 baud")
-    ser = serial.Serial(port, 115200, timeout=2)
-    time.sleep(2)                                  # let ESP32 boot / flush buffer
-    ser.reset_input_buffer()
+    # WiFi base URL
+    base_url = f"http://{args.ip}"
+    print(f"[wifi] connecting to ESP32 at {base_url}")
+
+    # Verify ESP32 is reachable before starting
+    test = esp32_read(base_url)
+    if "error" in test:
+        print(f"[error] can't reach ESP32: {test['error']}")
+        print(f"        Check the IP and that both devices are on the same WiFi.")
+        return
+    print(f"[wifi] ESP32 alive — RSSI={test.get('rssi')} dBm  TX={test.get('tx_dbm')} dBm")
 
     # State
     prev_tx_norm = 0.5
@@ -211,28 +217,22 @@ def main(args):
     plot = LivePlot()
 
     # CSV log
-    log_path = "esp32_log.csv"
-    log_file = open(log_path, "w")
+    log_file = open("esp32_log.csv", "w")
     log_file.write("time_s,rssi_dbm,commanded_tx_dbm,dist_est_m,sinr_est_db\n")
 
-    print("\n[live] reading from ESP32 — physically walk it away to test channel response")
-    print("       Ctrl+C to stop and save plot\n")
+    print("\n[live] walk the ESP32 away — RSSI drops → DRL raises TX power")
+    print("       Ctrl+C to stop and save\n")
     print(f"{'time':>6}  {'RSSI':>8}  {'TX cmd':>8}  {'dist est':>10}  {'SINR est':>10}")
     print("-" * 55)
 
     try:
         while True:
-            raw = ser.readline().decode("utf-8", errors="ignore").strip()
-            if not raw:
-                continue
+            data = esp32_read(base_url)
 
-            try:
-                data = json.loads(raw)
-            except json.JSONDecodeError:
+            if "error" in data:
+                print(f"[warn] read failed: {data['error']} — retrying...")
+                time.sleep(1.0)
                 continue
-
-            if "rssi" not in data:
-                continue                            # skip status/ack lines
 
             rssi_dbm = float(data["rssi"])
             t_now    = time.time() - t_start
@@ -242,54 +242,51 @@ def main(args):
             with torch.no_grad():
                 action_raw = actor(torch.from_numpy(obs).unsqueeze(0)).numpy()[0]
 
-            # action[0] from tanh ∈ [-1,1] → normalised power ∈ [0,1]
-            tx_norm   = float((action_raw[0] + 1.0) / 2.0)
-            tx_dbm    = p_min + tx_norm * (p_max - p_min)
+            # tanh ∈ [-1,1] → normalised power ∈ [0,1] → dBm
+            tx_norm = float((action_raw[0] + 1.0) / 2.0)
+            tx_dbm  = p_min + tx_norm * (p_max - p_min)
 
-            # Send command to ESP32
-            cmd = json.dumps({"set_power": round(tx_dbm, 1)}) + "\n"
-            ser.write(cmd.encode())
+            # Send power command to ESP32 over WiFi
+            esp32_set_power(base_url, tx_dbm)
 
-            # Estimated distance
+            # Distance estimate from path-loss inversion
             try:
                 dist_est = 10 ** ((-rssi_dbm - cfg.wireless.reference_path_loss_db) /
                                   (10.0 * cfg.wireless.path_loss_exponent))
             except Exception:
                 dist_est = 0.0
 
-            sinr_est = rssi_dbm - cfg.wireless.noise_power_dbm
-
+            sinr_est     = rssi_dbm - cfg.wireless.noise_power_dbm
             prev_tx_norm = tx_norm
 
-            # Console
             print(f"{t_now:>6.1f}s  {rssi_dbm:>6.1f} dBm  {tx_dbm:>6.1f} dBm  "
                   f"{dist_est:>8.2f} m  {sinr_est:>8.1f} dB")
 
-            # Plot + log
             plot.update(t_now, rssi_dbm, tx_dbm, dist_est)
             log_file.write(f"{t_now:.2f},{rssi_dbm:.1f},{tx_dbm:.1f},{dist_est:.2f},{sinr_est:.1f}\n")
             log_file.flush()
 
+            time.sleep(0.5)                         # poll every 500 ms
+
     except KeyboardInterrupt:
-        print("\n[stop] saving results...")
+        print("\n[stop] saving...")
         plot.save("esp32_results.png")
         log_file.close()
-        ser.close()
-        print(f"[done] log → esp32_log.csv  |  plot → esp32_results.png")
+        print("[done] esp32_log.csv  +  esp32_results.png")
 
 
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--port",  type=str, default=None,
-                        help="Serial port, e.g. /dev/tty.usbserial-XXXX")
-    parser.add_argument("--model", type=str, default="results-1000/maddpg.pt",
+    parser.add_argument("--ip",    type=str, required=True,
+                        help="ESP32 IP address e.g. 192.168.1.45")
+    parser.add_argument("--model", type=str, default="results/maddpg.pt",
                         help="Path to trained checkpoint")
     args = parser.parse_args()
 
     # fallback model path
     if not os.path.exists(args.model):
-        for fallback in ["results/maddpg.pt", "results-30/maddpg.pt"]:
+        for fallback in ["results-1000/maddpg.pt", "results-30/maddpg.pt"]:
             if os.path.exists(fallback):
                 args.model = fallback
                 break

@@ -1,114 +1,109 @@
 /*
-  esp32_firmware.ino
-  ------------------
-  Minimal wireless testbed for DRL MIMO channel optimization.
+  main.cpp  —  ESP32 WiFi HTTP server for DRL MIMO channel testbed
+  -----------------------------------------------------------------
+  Runs a tiny HTTP server on the local WiFi network so the DRL laptop
+  can talk to the ESP32 over the network (no USB cable needed between them).
 
-  What this does every 500 ms:
-    1. Reads RSSI of connected WiFi AP (the laptop hotspot)
-    2. Reads current TX power
-    3. Sends JSON to laptop over Serial:
-         {"rssi": -65, "tx_dbm": 12.0, "channel": 6, "ts": 12345}
-    4. Listens for a JSON command from laptop:
-         {"set_power": 18.0}   (dBm, range 2..20)
-    5. Applies the new TX power immediately
+  Endpoints:
+    GET  http://<esp32-ip>/        → {"rssi":-65,"tx_dbm":12.0,"channel":6,"ts":12345}
+    GET  http://<esp32-ip>/power?p=18.0  → sets TX power to 18 dBm, returns {"ok":1,"tx_dbm":18.0}
 
-  Wiring: just USB cable to laptop — no extra wiring needed.
-
-  Install in Arduino IDE:
-    Board:   "ESP32 Dev Module"  (ESP32 by Espressif, install via Board Manager)
-    Port:    whatever /dev/tty.usbserial-XXXX shows up
-    Baud:    115200
-
-  Change WIFI_SSID and WIFI_PASS below to your laptop hotspot name/password.
+  On boot: prints IP address on Serial (115200).
+  Open Serial Monitor on the laptop that has USB — note the IP, use it in esp32_deploy.py.
 */
 
 #include <WiFi.h>
-#include <ArduinoJson.h>      // install via Library Manager: "ArduinoJson" by Benoit Blanchon
-#include "esp_wifi.h"         // low-level ESP-IDF API for TX power control
+#include <WebServer.h>
+#include <ArduinoJson.h>
+#include "esp_wifi.h"
 
-// ------- CHANGE THESE TO YOUR WIFI -------
-const char* WIFI_SSID = "prashant008_fpkhr_5";   // ← your hotspot/router name
-const char* WIFI_PASS = "Prakash321";         // ← your WiFi password
-// ------------------------------------------
+// ------- YOUR WIFI -------
+const char* WIFI_SSID = "prashant008_fpkhr_5";
+const char* WIFI_PASS = "Prakash321";
+// -------------------------
 
-const int   REPORT_INTERVAL_MS = 500;
-float       current_tx_dbm     = 12.0;   // starting TX power
+WebServer server(80);
+float current_tx_dbm = 12.0;
 
-// Convert dBm to ESP32 internal unit (0.25 dBm steps, 8..84)
 int8_t dbm_to_esp_unit(float dbm) {
   int v = (int)(dbm * 4.0);
-  if (v < 8)  v = 8;    // minimum ~2 dBm
-  if (v > 80) v = 80;   // maximum 20 dBm (safe limit)
+  if (v < 8)  v = 8;
+  if (v > 80) v = 80;
   return (int8_t)v;
+}
+
+// GET /  →  current RSSI + TX power as JSON
+void handleData() {
+  StaticJsonDocument<128> doc;
+  doc["rssi"]    = WiFi.RSSI();
+  doc["tx_dbm"]  = current_tx_dbm;
+  doc["channel"] = WiFi.channel();
+  doc["ts"]      = millis();
+
+  String out;
+  serializeJson(doc, out);
+  server.send(200, "application/json", out);
+}
+
+// GET /power?p=18.0  →  set TX power
+void handleSetPower() {
+  if (server.hasArg("p")) {
+    float p = server.arg("p").toFloat();
+    if (p < 2.0)  p = 2.0;
+    if (p > 20.0) p = 20.0;
+    current_tx_dbm = p;
+    esp_wifi_set_max_tx_power(dbm_to_esp_unit(p));
+
+    StaticJsonDocument<64> ack;
+    ack["ok"]     = 1;
+    ack["tx_dbm"] = current_tx_dbm;
+    String out;
+    serializeJson(ack, out);
+    server.send(200, "application/json", out);
+
+    Serial.printf("[power] set to %.1f dBm\n", current_tx_dbm);
+  } else {
+    server.send(400, "text/plain", "missing ?p=");
+  }
 }
 
 void setup() {
   Serial.begin(115200);
   delay(500);
-
-  Serial.println("{\"status\": \"booting\"}");
+  Serial.println("\n[boot] connecting to WiFi...");
 
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
 
   int tries = 0;
-  while (WiFi.status() != WL_CONNECTED && tries < 20) {
+  while (WiFi.status() != WL_CONNECTED && tries < 30) {
     delay(500);
+    Serial.print(".");
     tries++;
   }
 
   if (WiFi.status() == WL_CONNECTED) {
-    // Set initial TX power
     esp_wifi_set_max_tx_power(dbm_to_esp_unit(current_tx_dbm));
-    Serial.print("{\"status\": \"connected\", \"ip\": \"");
-    Serial.print(WiFi.localIP());
-    Serial.println("\"}");
+    Serial.printf("\n[wifi] connected!  IP: %s\n", WiFi.localIP().toString().c_str());
+    Serial.printf("[wifi] channel: %d   RSSI: %d dBm\n", WiFi.channel(), WiFi.RSSI());
+    Serial.println("[http] server running on port 80");
+    Serial.printf("[http] test in browser: http://%s/\n", WiFi.localIP().toString().c_str());
   } else {
-    Serial.println("{\"status\": \"wifi_failed\", \"note\": \"check SSID/PASS\"}");
+    Serial.println("\n[error] WiFi failed — check SSID/PASS");
   }
+
+  server.on("/",      handleData);
+  server.on("/power", handleSetPower);
+  server.begin();
 }
 
 void loop() {
-  // ---- 1. Send telemetry to laptop ----
-  if (WiFi.status() == WL_CONNECTED) {
-    int rssi = WiFi.RSSI();
+  server.handleClient();
 
-    StaticJsonDocument<128> doc;
-    doc["rssi"]    = rssi;
-    doc["tx_dbm"]  = current_tx_dbm;
-    doc["channel"] = WiFi.channel();
-    doc["ts"]      = millis();
-
-    serializeJson(doc, Serial);
-    Serial.println();
-  } else {
-    Serial.println("{\"rssi\": -120, \"tx_dbm\": 0, \"status\": \"disconnected\"}");
-    WiFi.reconnect();
+  // Print RSSI to Serial every 2 s for monitoring
+  static unsigned long last = 0;
+  if (millis() - last > 2000) {
+    Serial.printf("[live] RSSI=%d dBm  TX=%.1f dBm\n", WiFi.RSSI(), current_tx_dbm);
+    last = millis();
   }
-
-  // ---- 2. Read power command from laptop (non-blocking) ----
-  if (Serial.available() > 0) {
-    String line = Serial.readStringUntil('\n');
-    line.trim();
-
-    StaticJsonDocument<64> cmd;
-    DeserializationError err = deserializeJson(cmd, line);
-    if (!err && cmd.containsKey("set_power")) {
-      float new_power = cmd["set_power"].as<float>();
-      // clamp to safe range
-      if (new_power < 2.0)  new_power = 2.0;
-      if (new_power > 20.0) new_power = 20.0;
-
-      current_tx_dbm = new_power;
-      esp_wifi_set_max_tx_power(dbm_to_esp_unit(current_tx_dbm));
-
-      // echo back confirmation
-      StaticJsonDocument<64> ack;
-      ack["ack_power"] = current_tx_dbm;
-      serializeJson(ack, Serial);
-      Serial.println();
-    }
-  }
-
-  delay(REPORT_INTERVAL_MS);
 }
