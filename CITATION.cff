@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use this work, please cite the accompanying report below."
+title: "simulations"
+type: software
+authors:
+  - family-names: "Bhandari"
+    given-names: "Prashant"
+    email: "santhprashant@gmail.com"
+repository-code: "https://github.com/prashantbhandary/simulations"
+url: "https://bhandari-prashant.com.np/publications"
+date-released: "2026-05-01"
+preferred-citation:
+  type: report
+  title: "Communication-Aware Multi-Robot Control with MADDPG: Joint Transmit-Power and Velocity Learning over a Fading Channel, with a First ESP32 Hardware Test"
+  authors:
+    - family-names: "Bhandari"
+      given-names: "Prashant"
+      email: "santhprashant@gmail.com"
+  institution:
+    name: "IOE Pashchimanchal Campus, Tribhuvan University"
+  year: 2026
+  month: 5
+  url: "https://bhandari-prashant.com.np/publications"

@@ -12,6 +12,10 @@ Policy Gradient).
 > **velocity**. The simulator therefore studies the *joint* problem of
 > communication-aware navigation.
 
+## Paper
+This project is described in a technical report:
+**Communication-Aware Multi-Robot Control with MADDPG: Joint Transmit-Power and Velocity Learning over a Fading Channel, with a First ESP32 Hardware Test** — **Prashant Bhandari**, 2026. [Read the paper](https://bhandari-prashant.com.np/publications)
+
 ---
 
 ## Table of contents
