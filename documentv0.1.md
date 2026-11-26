@@ -172,7 +172,7 @@ Every 500 ms:
 | Device | ESP32 Dev Module |
 | Framework | PlatformIO + Arduino |
 | Communication | WiFi HTTP (port 80) — no USB cable between devices |
-| Network | prashant008_fpkhr_5 (same WiFi for ESP32 and laptop) |
+| Network | your WiFi network (same WiFi for ESP32 and laptop) |
 | ESP32 IP | 192.168.1.72 (auto-discovered via ARP scan) |
 | Firmware | esp32-code-v1/src/main.cpp |
 | Laptop script | esp32_deploy.py |

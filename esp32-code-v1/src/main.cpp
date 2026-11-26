@@ -18,8 +18,10 @@
 #include "esp_wifi.h"
 
 // ------- YOUR WIFI -------
-const char* WIFI_SSID = "prashant008_fpkhr_5";
-const char* WIFI_PASS = "Prakash321";
+// Fill in your own WiFi network name and password before flashing.
+// Never commit real credentials.
+const char* WIFI_SSID = "YOUR_WIFI_SSID";
+const char* WIFI_PASS = "YOUR_WIFI_PASSWORD";
 // -------------------------
 
 WebServer server(80);
