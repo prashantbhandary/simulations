@@ -1,5 +1,7 @@
 # DRL-Based Adaptive MIMO Wireless Optimization for Multi-Agent Robot Swarms
 
+[![DOI](https://img.shields.io/badge/DOI-10.13140%2FRG.2.2.11389.40163-blue)](https://doi.org/10.13140/RG.2.2.11389.40163)
+
 A research-grade simulator that jointly trains a swarm of mobile robots to
 **(i)** navigate to a shared goal while avoiding collisions and
 **(ii)** optimise their wireless transmissions over a stochastic
@@ -14,7 +16,7 @@ Policy Gradient).
 
 ## Paper
 This project is described in a technical report:
-**Communication-Aware Multi-Robot Control with MADDPG: Joint Transmit-Power and Velocity Learning over a Fading Channel, with a First ESP32 Hardware Test** — **Prashant Bhandari**, 2026. [Read the paper](https://bhandari-prashant.com.np/publications)
+**Communication-Aware Multi-Robot Control with MADDPG: Joint Transmit-Power and Velocity Learning over a Fading Channel, with a First ESP32 Hardware Test** — **Prashant Bhandari**, 2026. [Read the paper](https://www.researchgate.net/publication/418425437) · DOI: [10.13140/RG.2.2.11389.40163](https://doi.org/10.13140/RG.2.2.11389.40163)
 
 ---
 
